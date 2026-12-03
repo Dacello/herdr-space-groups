@@ -431,6 +431,7 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const rows = this.ordered();
     this.order = [];
+    this.railed = false; // rows drawn beside a group rail, which shows the nesting, so worktrees indent less
     const draw = (r) => { this.order.push(r.w.id); return collapsed ? this.compact(r, t) : this.row(r, t); };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -446,6 +447,7 @@ export default class Spaces extends View {
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       if (this.groups.groups.length && !collapsed) {
+        this.railed = true;
         // A worktree space stays under its main checkout, so it's in that one's group.
         let main = null;
         for (const r of rows) {
@@ -639,7 +641,7 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(this.railed ? 5 : 22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(avatar(w, this.icons.get(w.id), spaceAvatar(name), fill, t, this.groups)))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(name))
           .child(g && !below ? this.gitTail(g, tree, name, t) : div().flex_1())
