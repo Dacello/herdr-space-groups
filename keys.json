@@ -1,0 +1,6 @@
+{
+  "global": {
+    "ctrl-cmd-down": "space-groups.next",
+    "ctrl-cmd-up": "space-groups.prev"
+  }
+}

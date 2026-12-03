@@ -7,8 +7,8 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props } from "herdr";
-import { config, classify, assignIcons, prunePicks, groupedRows, sortRows, avatar, readWork, workFolder, agentNote, staleName, statusTail, sortButton, sortMenu } from "./groups.js";
+import { spaces, machines, panes, run, nextCommand, openOverlay, exec, hc, readTextFile, theme, shared, setShared, watchFolder, window, layout, props } from "herdr";
+import { config, classify, assignIcons, prunePicks, groupedRows, sortRows, avatar, readWork, workFolder, agentNote, cloneLabel, cloneBadge, staleName, statusTail, sortButton, sortMenu } from "./groups.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -83,6 +83,40 @@ function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// The Phoenix dev server's port in a checkout: the last Endpoint `http: [port: N]` in
+// config/dev.secret.exs (per-clone overrides), else in config/dev.exs. Null when neither has one.
+async function phoenixPort(top, on) {
+  for (const file of ["config/dev.secret.exs", "config/dev.exs"]) {
+    let text = null;
+    try { text = await readTextFile(`${top}/${file}`, { on }); } catch {}
+    if (!text) continue;
+    const ports = text.split(/^config\s/m)
+      .filter((block) => /Web\.Endpoint\b/.test(block))
+      .map((block) => block.match(/http:\s*\[[^\]]*?\bport:\s*(\d+)/)?.[1])
+      .filter(Boolean);
+    if (ports.length) return Number(ports[ports.length - 1]);
+  }
+  return null;
+}
+
+// Opens a URL in the system browser.
+function openUrl(url) {
+  const platform = window()?.platform;
+  if (platform === "macos") exec("open", [url]);
+  else if (platform === "windows") exec("cmd", ["/c", "start", "", url]);
+  else exec("xdg-open", [url]);
+}
+
+// ":4004", opening http://localhost:4004 in the browser. Local spaces only.
+function portChip(id, port, machine, t) {
+  return div().id(`port-${id}`).flex_none().px(5).h(16).rounded(4)
+    .text_size(10.5).text_color(t.dim).flex().items_center()
+    .when(!machine, (el) => el.cursor_pointer().hover((s) => s.text_color(t.accent).bg(t.hover))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); openUrl(`http://localhost:${port}`); }))
+    .child(`:${port}`);
+}
+
 export default class Spaces extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
@@ -115,6 +149,23 @@ export default class Spaces extends View {
     cx.timer.every(250, (cx) => this.checkNew(cx));
     // Status ages ("12m") move on their own.
     cx.timer.every(30000, (cx) => cx.notify());
+    this.order = []; // space ids in the order the list draws them
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "next" || c === "prev") this.step(c === "next" ? 1 : -1);
+        cx.notify();
+      }
+    });
+  }
+
+  // space-groups.next / .prev: the space below or above the active one, as drawn, wrapping.
+  step(by) {
+    const ids = this.order;
+    if (!ids.length) return;
+    const at = ids.indexOf(spaces().find((s) => s.active)?.id);
+    const to = at < 0 ? (by > 0 ? 0 : ids.length - 1) : (at + by + ids.length) % ids.length;
+    run("space.select", { id: ids[to] });
   }
 
   checkNew(cx) {
@@ -281,6 +332,7 @@ export default class Spaces extends View {
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
       const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
+      info.port = this.groups?.phoenixPort ? await phoenixPort(top, on) : null;
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
     } catch {
@@ -365,7 +417,8 @@ export default class Spaces extends View {
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
     const rows = this.ordered();
-    const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
+    this.order = [];
+    const draw = (r) => { this.order.push(r.w.id); return collapsed ? this.compact(r, t) : this.row(r, t); };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
@@ -455,7 +508,7 @@ export default class Spaces extends View {
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t, below = false) {
+  gitTail(g, tree, name, t, below = false, clone = null) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
@@ -465,7 +518,7 @@ export default class Spaces extends View {
       return text === fullName || text === label;
     };
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
+    const repo = tree || clone || same(g.name) ? "" : g.name;
     const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
     return h_flex()
       .flex_auto()
@@ -481,8 +534,10 @@ export default class Spaces extends View {
   }
 
   row({ w, i, g, tree }, t) {
-    // Under the name: what its agent is doing, else its repo and branch.
-    const note = tree ? null : this.notes.get(w.id);
+    const clone = g && !tree ? cloneLabel(g.name, this.groups) : null;
+    const groupColor = this.groups.groups.find((c) => c.name === this.groupOf.get(w.id))?.color ?? t.accent;
+    // A space in a clone shows its branch under the name; others show what their agent is doing.
+    const note = tree || clone ? null : this.notes.get(w.id);
     const below = !tree && (Boolean(note) || Boolean(g));
     const on = w.active;
     const { stale, name } = staleName(w.name, this.groups);
@@ -537,11 +592,13 @@ export default class Spaces extends View {
           .when(!tree, el => el.child(avatar(w, this.icons.get(w.id), spaceAvatar(name), fill, t, this.groups)))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(name))
           .child(g && !below ? this.gitTail(g, tree, name, t) : div().flex_1())
+          .when(Boolean(g?.port) && !tree, (el) => el.child(portChip(w.id, g.port, w.machine, t)))
+          .when(Boolean(clone), (el) => el.child(cloneBadge(clone, groupColor, t)))
           .child(statusTail(w, t)),
       )
       // Under the name: what its agent is doing, else the repo and branch.
       .when(below, (el) => el.child(h_flex().pl(27).min_w(0)
-        .child(note ? div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(note) : this.gitTail(g, tree, name, t, true))));
+        .child(note ? div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(note) : this.gitTail(g, tree, name, t, true, clone))));
   }
 
   compact({ w, i }, t) {
@@ -618,7 +675,7 @@ export default class Spaces extends View {
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child(div().flex_1().child("Spaces"))
-          .child(sortButton(t)))
+          .child(sortButton(t, this.groups)))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)

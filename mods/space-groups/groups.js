@@ -4,6 +4,10 @@
 //   groups: [{ name, match?: ["/src/my_repo", ...], spaces?: ["Exact space name"], color?, icons?: ["🦊", ...] }]
 //   other:  name of the group for spaces no group matches (default "Other")
 //   icons:  pool for "other" spaces and groups without their own; [] shows initials
+//   clones: [[pattern, label], ...] repos that are clones: the row shows the label ("alt-$1")
+//          as a badge in the group's color, and only the branch under the name; adds a Clone sort
+//   phoenix_port: true shows each checkout's Phoenix dev server port (config/dev.secret.exs,
+//          else config/dev.exs) as a chip that opens it in the browser
 //   stale_prefix: a name starting with it is stale (default "stale · "): dimmed, folded
 //          under its group's "Stale" line
 //
@@ -34,6 +38,8 @@ export function config() {
   return {
     groups, other, icons,
     poolOf: (name) => groups.find((g) => g.name === name)?.icons ?? icons,
+    clones: Array.isArray(p.clones) ? p.clones : [],
+    phoenixPort: p.phoenix_port === true,
     stalePrefix: p.stale_prefix ?? "stale · ",
   };
 }
@@ -59,6 +65,22 @@ export function agentNote(panes) {
   const lead = panes.find((p) => p.program?.agent && p.title);
   const title = (lead?.title ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
   return title && title !== lead.program?.name && title !== lead.terminal ? title : null;
+}
+
+// A repo's clone label, or null when it isn't a clone.
+export function cloneLabel(name, cfg) {
+  for (const [pattern, to] of cfg.clones) {
+    try {
+      const re = new RegExp(pattern);
+      if (re.test(name)) return name.replace(re, to);
+    } catch {}
+  }
+  return null;
+}
+
+export function cloneBadge(label, color, t) {
+  return div().flex_none().px(5).h(16).rounded(4).border_1().border_color(color + "99").bg(color + "1f")
+    .text_size(10.5).font_semibold().text_color(color).flex().items_center().child(label);
 }
 
 export function staleName(name, cfg) {
@@ -157,31 +179,37 @@ const loadFolded = () => {
   return folded;
 };
 // How each group's spaces are ordered, kept in shared("spaces.sort"): the order they
-// were made or dragged in, by name, or by latest agent activity.
-export const SORTS = [
+// were made or dragged in, by name, by latest agent activity, or by clone number (only
+// with `clones` set).
+const SORTS = [
   { id: "manual", label: "Manual" },
   { id: "name", label: "A–Z" },
   { id: "recent", label: "Recent" },
+  { id: "clone", label: "Clone" },
 ];
-export const sortMode = () => SORTS.find((m) => m.id === shared("spaces.sort")) ?? SORTS[0];
+const sortsFor = (clones) => SORTS.filter((m) => clones || m.id !== "clone");
+const sortMode = (clones) => sortsFor(clones).find((m) => m.id === shared("spaces.sort")) ?? SORTS[0];
 
 // The button by the Spaces heading: the sort icon and the current order; opens the menu.
-export function sortButton(t) {
+export function sortButton(t, cfg) {
+  const clones = cfg.clones.length > 0;
   return h_flex().id("space-sort").px(6).h(22).mr(2).gap(4).items_center().rounded(5).text_size(11).cursor_pointer()
     .hover((s) => s.bg(t.hover).text_color(t.foreground))
     .tooltip("Sort spaces")
-    .on_click(() => openOverlay({ mod: "space-groups", kind: "popup", width: 190, height: 140, props: { sortMenu: true } }))
+    .on_click(() => openOverlay({ mod: "space-groups", kind: "popup", width: 190, height: clones ? 170 : 140, props: { sortMenu: true, clones } }))
     .child(svg("mods/space-groups/sort.svg").size(12).flex_none())
-    .child(sortMode().label)
+    .child(sortMode(clones).label)
     .child(svg("mods/workspace-chrome/chevron-down.svg").size(10).flex_none());
 }
 
 // The popup the button opens: one line per order, a check on the current one.
+// Opened with props { sortMenu: true, clones }.
 export function sortMenu(t) {
-  const on = sortMode().id;
+  const clones = Boolean(props()?.clones);
+  const on = sortMode(clones).id;
   return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
     .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Sort spaces"))
-    .children(SORTS.map((m) => h_flex().id(`sort-${m.id}`).h(31).px(8).gap(9).rounded(7).items_center()
+    .children(sortsFor(clones).map((m) => h_flex().id(`sort-${m.id}`).h(31).px(8).gap(9).rounded(7).items_center()
       .text_color(t.foreground).cursor_pointer().hover((el) => el.bg(t.hover))
       .on_click(() => {
         setShared("spaces.sort", m.id);
@@ -192,10 +220,17 @@ export function sortMenu(t) {
 }
 
 const recent = (w) => Math.max(0, ...(w.tabs ?? []).map((c) => Math.max(c.changed_at ?? 0, c.working_since ?? 0)));
+// main is 0, alt 1, alt-N N; a space outside a clone sorts after every clone.
+const cloneNumber = (r, cfg) => {
+  const label = r.g ? cloneLabel(r.g.name, cfg) : null;
+  if (label == null) return Infinity;
+  const n = label.match(/\d+/);
+  return n ? Number(n[0]) : label === "main" ? 0 : 1;
+};
 
 // Rows in the chosen order. A space's worktree rows (`tree`) stay right under it.
 export function sortRows(rows, cfg) {
-  const mode = sortMode().id;
+  const mode = sortMode(cfg.clones.length > 0).id;
   if (mode === "manual") return rows;
   const units = [];
   for (const r of rows) {
@@ -206,6 +241,7 @@ export function sortRows(rows, cfg) {
   const byName = (a, b) => plain(a[0]).localeCompare(plain(b[0]), undefined, { sensitivity: "base", numeric: true });
   if (mode === "name") units.sort(byName);
   if (mode === "recent") units.sort((a, b) => recent(b[0].w) - recent(a[0].w) || byName(a, b));
+  if (mode === "clone") units.sort((a, b) => cloneNumber(a[0], cfg) - cloneNumber(b[0], cfg) || byName(a, b));
   return units.flat();
 }
 
