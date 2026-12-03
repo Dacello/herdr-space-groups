@@ -8,8 +8,10 @@ A Spaces sidebar for the Herdr app that sorts your spaces into named, colored gr
 
 Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block in `main`), on the theme's `chrome` background at 13px:
 
-- **Header**, 31px: "Spaces" in `dim` at 11.5px, then a sort button (a 12px sort icon, the current order's name, a 10px chevron, 22px tall, `hover` background) and a 26px `+` button.
-- **Group header** per group, 26px, 6px above every header but the first: a 7px dot in the group's `color` (`dim` for the catch-all group), the name in capitals at 11px in `muted`, the member count in `dim`, an 11px chevron. Groups come in the order the props list them, the catch-all group ("Other") last. Empty groups are not drawn.
+- **Header**, 31px: "Spaces" in `dim` at 11.5px, then a sort button (a 12px sort icon, the current order's name, a 10px chevron, 22px tall, `hover` background), a 26px New group button (14px `folder-plus` icon) and a 26px `+` button.
+- **Group header** per group, 26px, 16px above every header but the first: a 7px dot in the group's color (in a 15px hit area at the header's left edge), the name in capitals at 11px in `muted`, a 16px `x` while hovered (groups made in the UI only), the member count in `dim`, an 11px chevron. Groups come in the order the props list them, then those made in the UI, the catch-all group ("Other") last, unless dragged into another order. Empty groups are not drawn, except ones made in the UI, which show a 24px "Drag a space onto the heading" line in `dim`.
+- **Group rail**: a 2px bar in the group's color at 50% opacity runs down the left of the group's rows, centered under the header's dot; rows sit 5px to its right.
+- **Group colors**: a group's color is the one picked for it, else its `color` prop, else (groups made in the UI) the first of `#d9649a`, `#e05555`, `#e3814f`, `#e0b341`, `#3fae6a`, `#8a9a5b`, `#22a99a`, `#4fb3d9`, `#5b8def`, `#8b7cf6`, `#c062d4`, `#8c8c8c` no other group shows, starting at a hash of its name. The catch-all group is `dim` unless picked.
 - **Space rows**, rounded 8px, 8px side padding, `selected` background on the shown space, `hover` on the others:
   - An 18px avatar, rounded 5px. With an icon: the emoji at 11px on a `raised` tile with a 1px border in the space's color. Without one: its initial, bold white at 10.5px, on the space's color. Space colors are balanced across `#22a99a`, `#e3814f`, `#5b8def`, `#8b7cf6`, `#3fae6a`, `#d9649a`, so no color repeats until all six are used.
   - The name in `foreground`, never narrower than 48px.
@@ -26,13 +28,19 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - **Agent status**: working shows `◐` and the time since the turn started. Blocked and done show `●` and the time since the status changed. Idle shows nothing. Ages tick every 30 seconds.
 - **Click** a row to show that space. **Right-click** opens the shipped space menu. **Drag** a row onto another row of the same machine to move it there; a 2px `accent` line shows where it will land.
 - **Group headers** fold and unfold on click; the stale line opens and closes on click. Both are remembered per mod in `localStorage`.
+- **New group**: the New group button opens a 280×120 popup with a name field; Enter adds the group, Esc closes it. "+ New" in the icon picker's group chips does the same and puts that space in the new group. Groups made this way are kept in `shared("space.madeGroups")` as `[{ name, color? }]`; a name already in props is not added again.
+- **Into a group**: drag a space onto a group's header (it gets a `selected` background and an `accent` border while the space is over it), or drop it among another group's rows, to pin it there. "By folder" in the picker unpins it.
+- **Reorder groups**: drag a group's header onto another; a 2px `accent` line shows where it will land and the dragged header dims to 50%. The order is kept in `shared("space.groupOrder")`, names first to last; groups not in it follow in their usual order.
+- **Group color**: clicking a header's dot opens a 200×130 popup of the 12 colors (a check on the current one) and Default. A pick is kept in `shared("space.groupColors")` (name to `#rrggbb`) and wins over the `color` prop; Default removes it.
+- **Remove a group**: the hovered `x` on a group made in the UI removes it, along with its color, its place in the order, and every space pinned to it (those go back to their folder's group).
+- **Worktree spaces** take their main checkout's group, so they stay under it even when that space is pinned elsewhere.
 - **Sort button** opens a 190×140 popup: Manual (made or dragged order), A–Z, Recent (latest agent activity first), and Clone (main, alt, alt-2, ... by the number in the clone label; 190×170) when `clones` is set. It orders each group, or each machine's spaces when there are no groups; a worktree space stays under its repo's space. The choice is shared by every copy (`shared("spaces.sort")`).
 - **Avatar click** opens the icon picker, a 300×520 popup:
   - A text field. Type a description and press Enter: it asks Claude (`claude -p --model haiku`) for 12 emoji and shows them under "Generated".
   - 🎲 Random picks from every pool; Auto removes the chosen icon.
   - Group chips: "By folder" plus every group. Picking one pins the space to that group and keeps the popup open.
   - Every group's icon pool, one grid each. Clicking an icon sets it and closes the popup. Esc closes it.
-- **Grouping**: a space joins the group picked for it in the icon picker, else the first group listing its exact name in `spaces`, else the first group whose `match` substring appears in the space's current folder, the folder it was made in, or its name. Otherwise it joins the catch-all group.
+- **Grouping**: a space joins the group picked for it in the icon picker or by dragging, else the first group listing its exact name in `spaces`, else the first group whose `match` substring appears in the space's current folder, the folder it was made in, or its name. Otherwise it joins the catch-all group.
 - **Current folder**: a terminal labeled `work.folder=<path>` (`hc label t3 work.folder=~/src/app--alt`) puts its space there, for agents that start in one checkout and work in another. Otherwise it is the first terminal's live folder.
 - **Icons**: a picked icon wins, then a leading emoji in the space's name, then one from the group's pool, chosen by a hash of the space id and skipping icons another space in the group already shows. An empty `icons` pool shows initials.
 - **Git**: looked up when a space appears or moves folder, when a command or agent turn ends in that repo, when a machine reconnects, on any change in a local repo's git folder, and every 60 seconds for repos in view while the window is in front.
@@ -69,8 +77,8 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
   Every prop is optional. `icons` at the top level is the pool for the catch-all group and for groups without their own (`[]` shows initials).
 - Herdr functions: `spaces`, `machines`, `panes`, `terminals`, `run`, `openOverlay`, `closeOverlay`, `exec`, `hc`, `readTextFile`, `nextCommand`, `theme`, `shared`, `setShared`, `watchFolder`, `window`, `layout`, `props`.
 - Commands: `space.select`, `space.move`, `space.new`, `app.settings`.
-- Shared state: `space.colors`, `space.icons`, `space.groups`, `spaces.sort`, and `space.avatars`: every space's avatar as the list draws it, `{ [space id]: { icon, initial, fill } }` (`icon` null when it shows its initial; `fill` a hex color), written only when it changes. Other mods read it to draw the same avatars; `agent-inbox` does.
-- Shipped pieces it uses: the `menu` mod (right-click), the `machine-add` dialog (logout warning), and icons from `mods/workspace-chrome/` (`chevron-down`, `chevron-right`, `plus`, `check`, `branch`, `server`, `monitor`).
+- Shared state: `space.colors`, `space.icons`, `space.groups`, `space.madeGroups`, `space.groupOrder`, `space.groupColors`, `spaces.sort`, and `space.avatars`: every space's avatar as the list draws it, `{ [space id]: { icon, initial, fill } }` (`icon` null when it shows its initial; `fill` a hex color), written only when it changes. Other mods read it to draw the same avatars; `agent-inbox` does.
+- Shipped pieces it uses: the `menu` mod (right-click), the `machine-add` dialog (logout warning), and icons from `mods/workspace-chrome/` (`chevron-down`, `chevron-right`, `plus`, `folder-plus`, `x`, `check`, `branch`, `server`, `monitor`).
 - Programs: `git` in every space's folder (locally or on the space's machine), `hc machine ls --json` every 15 seconds, and `/bin/sh` to run `claude` from the icon picker.
 
 ## Watch out
@@ -93,6 +101,8 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - Renaming a space to `stale · Something` dims it and folds it under "Stale · 1".
 - The sort popup reorders rows within each group (or within each machine without groups), worktree rows move with their repo's space, and the choice survives a restart.
 - Clicking an avatar opens the picker; picking an icon changes it; picking a group chip moves the space.
+- The New group button adds a group that shows as an empty header; dragging a space onto it moves the space there, and the group survives a restart.
+- Dragging a group's header above another reorders the groups; clicking its dot and a swatch recolors its dot and rail; removing a made group returns its spaces to their folder groups.
 - With `clones` set, a clone checkout's row shows its label badge, and the sort popup offers Clone; without it, neither appears.
 - With `"phoenix_port": true`, a Phoenix checkout's row shows its dev port, and clicking it opens the browser there.
 - `space-groups.next` from a key moves to the space below in the drawn order and wraps at the end.
