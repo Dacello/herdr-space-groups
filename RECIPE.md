@@ -34,7 +34,8 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - **Group color**: clicking a header's dot opens a 200×130 popup of the 12 colors (a check on the current one) and Default. A pick is kept in `shared("space.groupColors")` (name to `#rrggbb`) and wins over the `color` prop; Default removes it.
 - **Remove a group**: the hovered `x` on a group made in the UI removes it, along with its color, its place in the order, and every space pinned to it (those go back to their folder's group).
 - **Worktree spaces** take their main checkout's group, so they stay under it even when that space is pinned elsewhere.
-- **Sort button** opens a 190×140 popup: Manual (made or dragged order), A–Z, Recent (latest agent activity first), and Clone (main, alt, alt-2, ... by the number in the clone label; 190×170) when `clones` is set. It orders each group, or each machine's spaces when there are no groups; a worktree space stays under its repo's space. The choice is shared by every copy (`shared("spaces.sort")`).
+- **Sort button** opens a 190×185 popup: Manual (made or dragged order), A–Z, Recent (latest agent activity first), and Clone (main, alt, alt-2, ... by the number in the clone label; 190×215) when `clones` is set, then a "Sort groups too" checkbox under a divider. It orders each group, or each machine's spaces when there are no groups; a worktree space stays under its repo's space. With the box checked, A–Z also orders the groups by name and Recent by their latest space, the catch-all group last; under Manual and Clone the box is greyed out and groups keep their own order. The choices are shared by every copy (`shared("spaces.sort")`, `shared("spaces.sortGroups")`).
+- **Dragging in a sorted list**: a drop (a space onto a row, or a group's header) first makes what's shown the manual order (spaces, and groups when they're sorted), then applies the move and switches to Manual. Drop lines go by shown position.
 - **Avatar click** opens the icon picker, a 300×520 popup:
   - A text field. Type a description and press Enter: it asks Claude (`claude -p --model haiku`) for 12 emoji and shows them under "Generated".
   - 🎲 Random picks from every pool; Auto removes the chosen icon.
@@ -77,7 +78,7 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
   Every prop is optional. `icons` at the top level is the pool for the catch-all group and for groups without their own (`[]` shows initials).
 - Herdr functions: `spaces`, `machines`, `panes`, `terminals`, `run`, `openOverlay`, `closeOverlay`, `exec`, `hc`, `readTextFile`, `nextCommand`, `theme`, `shared`, `setShared`, `watchFolder`, `window`, `layout`, `props`.
 - Commands: `space.select`, `space.move`, `space.new`, `app.settings`.
-- Shared state: `space.colors`, `space.icons`, `space.groups`, `space.madeGroups`, `space.groupOrder`, `space.groupColors`, `spaces.sort`, and `space.avatars`: every space's avatar as the list draws it, `{ [space id]: { icon, initial, fill } }` (`icon` null when it shows its initial; `fill` a hex color), written only when it changes. Other mods read it to draw the same avatars; `agent-inbox` does.
+- Shared state: `space.colors`, `space.icons`, `space.groups`, `space.madeGroups`, `space.groupOrder`, `space.groupColors`, `spaces.sort`, `spaces.sortGroups`, and `space.avatars`: every space's avatar as the list draws it, `{ [space id]: { icon, initial, fill } }` (`icon` null when it shows its initial; `fill` a hex color), written only when it changes. Other mods read it to draw the same avatars; `agent-inbox` does.
 - Shipped pieces it uses: the `menu` mod (right-click), the `machine-add` dialog (logout warning), and icons from `mods/workspace-chrome/` (`chevron-down`, `chevron-right`, `plus`, `folder-plus`, `x`, `check`, `branch`, `server`, `monitor`).
 - Programs: `git` in every space's folder (locally or on the space's machine), `hc machine ls --json` every 15 seconds, and `/bin/sh` to run `claude` from the icon picker.
 
@@ -99,7 +100,7 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - A space made with New worktree shows under its repo's row with a branch icon, its branch and ahead/behind are right, and a second worktree of the same repo lines up under it with `├─` / `└─` order.
 - An agent that is working shows `◐` with a growing age; one that finishes while you look elsewhere shows `●` in the `done` color.
 - Renaming a space to `stale · Something` dims it and folds it under "Stale · 1".
-- The sort popup reorders rows within each group (or within each machine without groups), worktree rows move with their repo's space, and the choice survives a restart.
+- The sort popup reorders rows within each group (or within each machine without groups), worktree rows move with their repo's space, and the choice survives a restart. With "Sort groups too" checked, A–Z and Recent order the groups as well; Manual brings back the saved order of both; dragging in a sorted list keeps what was shown, applies the drop and switches to Manual.
 - Clicking an avatar opens the picker; picking an icon changes it; picking a group chip moves the space.
 - The New group button adds a group that shows as an empty header; dragging a space onto it moves the space there, and the group survives a restart.
 - Dragging a group's header above another reorders the groups; clicking its dot and a swatch recolors its dot and rail; removing a made group returns its spaces to their folder groups.
