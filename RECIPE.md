@@ -26,7 +26,7 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - **Agent status**: working shows `◐` and the time since the turn started. Blocked and done show `●` and the time since the status changed. Idle shows nothing. Ages tick every 30 seconds.
 - **Click** a row to show that space. **Right-click** opens the shipped space menu. **Drag** a row onto another row of the same machine to move it there; a 2px `accent` line shows where it will land.
 - **Group headers** fold and unfold on click; the stale line opens and closes on click. Both are remembered per mod in `localStorage`.
-- **Sort button** opens a 190×140 popup: Manual (made or dragged order), A–Z, Recent (latest agent activity first). The choice is shared by every copy (`shared("spaces.sort")`).
+- **Sort button** opens a 190×140 popup: Manual (made or dragged order), A–Z, Recent (latest agent activity first), and Clone (main, alt, alt-2, ... by the number in the clone label; 190×170) when `clones` is set. It orders each group, or each machine's spaces when there are no groups; a worktree space stays under its repo's space. The choice is shared by every copy (`shared("spaces.sort")`).
 - **Avatar click** opens the icon picker, a 300×520 popup:
   - A text field. Type a description and press Enter: it asks Claude (`claude -p --model haiku`) for 12 emoji and shows them under "Generated".
   - 🎲 Random picks from every pool; Auto removes the chosen icon.
@@ -36,6 +36,9 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - **Current folder**: a terminal labeled `work.folder=<path>` (`hc label t3 work.folder=~/src/app--alt`) puts its space there, for agents that start in one checkout and work in another. Otherwise it is the first terminal's live folder.
 - **Icons**: a picked icon wins, then a leading emoji in the space's name, then one from the group's pool, chosen by a hash of the space id and skipping icons another space in the group already shows. An empty `icons` pool shows initials.
 - **Git**: looked up when a space appears or moves folder, when a command or agent turn ends in that repo, when a machine reconnects, on any change in a local repo's git folder, and every 60 seconds for repos in view while the window is in front.
+- **Clones** (optional `clones` prop, `[[pattern, label], ...]`): a repo whose name matches a pattern is a clone. Its row shows the label (`"alt-$1"` fills in the match) as a badge in the group's color, and its branch under the name instead of the agent's title. Without the prop nothing changes.
+- **Port chip** (optional `"phoenix_port": true`): each checkout's Phoenix dev server port, the last `Web.Endpoint` `http: [port: N]` in `config/dev.secret.exs`, else in `config/dev.exs`, shows as `:4004` before the status. Clicking it on a local space opens `http://localhost:4004`. Off by default, so other repos never get their config files read.
+- **Next / previous space**: the commands `space-groups.next` and `space-groups.prev` select the space below or above the active one, in the order the list draws them, wrapping around. `keys.json` here binds them to `ctrl-cmd-down` / `ctrl-cmd-up`; merge it into your own.
 - **Worktree order**: the mod moves worktree spaces right after their main checkout with `space.move`, so the order is kept in Herdr's own layout too.
 
 ## Built from
@@ -57,12 +60,14 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
         { "name": "Personal", "match": ["/.config/", "/dotfiles"], "spaces": ["Notes"], "color": "#a78bfa" }
       ],
       "other": "Other",
-      "stale_prefix": "stale · "
+      "stale_prefix": "stale · ",
+      "clones": [["^myapp--alt--(\\d+)$", "alt-$1"], ["^myapp--alt$", "alt"], ["^myapp$", "main"]],
+      "phoenix_port": true
   } } }
   ```
 
   Every prop is optional. `icons` at the top level is the pool for the catch-all group and for groups without their own (`[]` shows initials).
-- Herdr functions: `spaces`, `machines`, `panes`, `terminals`, `run`, `openOverlay`, `closeOverlay`, `exec`, `hc`, `theme`, `shared`, `setShared`, `watchFolder`, `window`, `layout`, `props`.
+- Herdr functions: `spaces`, `machines`, `panes`, `terminals`, `run`, `openOverlay`, `closeOverlay`, `exec`, `hc`, `readTextFile`, `nextCommand`, `theme`, `shared`, `setShared`, `watchFolder`, `window`, `layout`, `props`.
 - Commands: `space.select`, `space.move`, `space.new`, `app.settings`.
 - Shared state: `space.colors`, `space.icons`, `space.groups`, `spaces.sort`, and `space.avatars`: every space's avatar as the list draws it, `{ [space id]: { icon, initial, fill } }` (`icon` null when it shows its initial; `fill` a hex color), written only when it changes. Other mods read it to draw the same avatars; `agent-inbox` does.
 - Shipped pieces it uses: the `menu` mod (right-click), the `machine-add` dialog (logout warning), and icons from `mods/workspace-chrome/` (`chevron-down`, `chevron-right`, `plus`, `check`, `branch`, `server`, `monitor`).
@@ -70,7 +75,7 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 
 ## Watch out
 
-- It runs programs: `git` for every space, `hc` for machines, and `claude -p` when you ask the picker for emoji. The picker sends your description to Anthropic through your own Claude Code login. Without `claude` on the machine, only Generate fails; everything else works.
+- It runs programs: `git` for every space, `hc` for machines, `claude -p` when you ask the picker for emoji, and the system's URL opener (`open`, `xdg-open` or `start`) when you click a port chip. With `phoenix_port` it reads `config/dev.secret.exs` and `config/dev.exs` in each checkout. The picker sends your description to Anthropic through your own Claude Code login. Without `claude` on the machine, only Generate fails; everything else works.
 - Herdr's PATH often misses version managers, so the picker looks for `claude` in `/usr/local/bin`, `/opt/homebrew/bin`, `~/.asdf/installs/nodejs/*/bin` and `~/.local/bin`. Add your own location to `FIND_CLAUDE` in `mods/space-icon/main.js` if it lives elsewhere.
 - Folder groups only show while every space is on this computer. Once another machine is known, the list groups by machine, as the shipped mod does.
 - The rail reads the width of the layout node with id `sidebar`. A layout without that id never shows the rail.
@@ -86,8 +91,11 @@ Top to bottom, inside the sidebar block it replaces (the shipped `spaces` block 
 - A space made with New worktree shows under its repo's row with a branch icon, its branch and ahead/behind are right, and a second worktree of the same repo lines up under it with `├─` / `└─` order.
 - An agent that is working shows `◐` with a growing age; one that finishes while you look elsewhere shows `●` in the `done` color.
 - Renaming a space to `stale · Something` dims it and folds it under "Stale · 1".
-- The sort popup reorders rows within each group, and the choice survives a restart.
+- The sort popup reorders rows within each group (or within each machine without groups), worktree rows move with their repo's space, and the choice survives a restart.
 - Clicking an avatar opens the picker; picking an icon changes it; picking a group chip moves the space.
+- With `clones` set, a clone checkout's row shows its label badge, and the sort popup offers Clone; without it, neither appears.
+- With `"phoenix_port": true`, a Phoenix checkout's row shows its dev port, and clicking it opens the browser there.
+- `space-groups.next` from a key moves to the space below in the drawn order and wraps at the end.
 - Narrowing the sidebar under 160px shows numbered rail cells.
 - `shared("space.avatars")` has an entry for every space, and picking a new icon in the picker updates it.
 
