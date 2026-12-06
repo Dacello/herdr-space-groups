@@ -601,20 +601,32 @@ export default class Spaces extends View {
         .child(note ? div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(note) : this.gitTail(g, tree, name, t, true, clone))));
   }
 
-  compact({ w, i }, t) {
+  // The rail: the space's avatar, with a corner badge when something in it needs you.
+  compact({ w }, t) {
+    const { name } = staleName(w.name, this.groups);
+    const fill = fillOf(this.colors[w.id], t);
+    const icon = this.icons.get(w.id);
+    const tile = h_flex().size(22).flex_none().rounded(6).items_center().justify_center();
+    const loud = w.status === "blocked" || w.status === "done";
     return railCell(h_flex()
       .id(`space-${w.id}`)
-      .relative()
       .w(RAIL_CELL)
-      .h(26)
-      .rounded(6)
+      .h(30)
+      .rounded(7)
       .justify_center()
       .items_center()
+      .tooltip(name)
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
-      .child(div().text_color(w.active ? t.foreground : t.muted).child(String(i + 1)))
-      .child(div().absolute().right(5).text_color(tone(t, w.status)).child(glyph(w.status))));
+      .on_mouse_down("right", () => this.menu(w))
+      .child(div().relative().flex_none()
+        .when(!w.active, (el) => el.opacity(0.85))
+        .child(icon
+          ? tile.bg(t.raised).border_1().border_color(fill).text_size(13).child(icon)
+          : tile.bg(fill).text_size(12).font_bold().text_color("#ffffff").child(spaceAvatar(name)))
+        .when(loud, (el) => el.child(div().absolute().top(-3).right(-3).size(9).rounded(5)
+          .border_2().border_color(t.chrome).bg(tone(t, w.status))))));
   }
 
   // Every space's avatar as this list draws it, in shared("space.avatars"), so other mods
@@ -678,7 +690,10 @@ export default class Spaces extends View {
           .child(sortButton(t, this.groups)))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
-      .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
+      .child((collapsed
+        ? v_flex().id("space-list").flex_1().min_h(0).pt(2).pb(14).gap(2).overflow_y_scroll()
+        : v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar().mode("always"))
+        .track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
