@@ -307,7 +307,7 @@ export function groupedRows(rows, groupOf, cfg, draw, t) {
 export function avatar(w, icon, initial, fill, t, cfg) {
   const pools = [...cfg.groups.map((g) => ({ name: g.name, icons: cfg.poolOf(g.name) })), { name: cfg.other, icons: cfg.icons }]
     .filter((g) => g.icons.length);
-  const box = h_flex().id(`avatar-${w.id}`).size(18).flex_none().rounded(5).items_center().justify_center()
+  const box = h_flex().id(`avatar-${w.id}`).size(18).flex_none().rounded(5).items_center().justify_center().tooltip(w.name)
     .cursor_pointer().hover((s) => s.opacity(0.8))
     .on_click((_e, cx) => {
       cx.stop_propagation();
