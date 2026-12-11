@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, run, nextCommand, openOverlay, exec, hc, readTextFile, theme, shared, setShared, watchFolder, window, layout, props } from "herdr";
-import { config, classify, assignIcons, prunePicks, groupedRows, sortRows, avatar, readWork, workFolder, agentNote, cloneLabel, cloneBadge, staleName, statusTail, sortButton, sortMenu } from "./groups.js";
+import { config, classify, assignIcons, prunePicks, groupedRows, sortRows, avatar, readWork, workFolder, agentNote, cloneLabel, cloneBadge, staleName, statusTail, sortButton, sortMenu, colorMenu, pinGroup, moveGroup, noteSpaces, gone, sortId, groupsSorted, groupOrder, viewOrder } from "./groups.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -119,7 +119,7 @@ function portChip(id, port, machine, t) {
 
 export default class Spaces extends View {
   init(_props, cx) {
-    if (props()?.sortMenu) return;
+    if (props()?.sortMenu || props()?.colorMenu) return;
     this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
@@ -133,6 +133,10 @@ export default class Spaces extends View {
     this.shown = new Set(spaces().map((s) => s.id));
     this.born = {};
     this.pressed = null;
+    this.overGroup = null; // the group heading a dragged space is over
+    this.hoverGroup = null; // the group heading under the pointer
+    this.pressedGroup = null; // the group heading being dragged, and the one it's over
+    this.overHeading = null;
     this.over = null;
     this.scroll = ScrollHandle.new(); // the list's position: the active space is brought into view through it
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
@@ -364,6 +368,40 @@ export default class Spaces extends View {
     });
   }
 
+  // Ends a group drag: the group moves to the heading the line is on, wherever the button came up.
+  // In a sorted list, what's shown becomes the manual order first and the list goes to Manual.
+  dropGroup(cx) {
+    const from = this.pressedGroup, to = this.overHeading;
+    this.pressedGroup = null;
+    this.overHeading = null;
+    if (from !== null && to !== null && from !== to) {
+      if (sortId(this.groups) === "manual") moveGroup(this.groups, from, to);
+      else {
+        moveGroup({ order: this.shownGroups ?? this.groups.order }, from, to);
+        this.applyOrder(this.viewIds);
+        setShared("spaces.sort", "manual");
+      }
+    }
+    cx.notify();
+  }
+
+  // The groups as shown become their manual order (when the sort orders them).
+  keepShownGroups() {
+    if (groupsSorted(this.groups) && this.shownGroups) setShared("space.groupOrder", this.shownGroups);
+  }
+
+  // Moves spaces so their own (manual) order is `ids`; spaces not in it keep their place after.
+  applyOrder(ids) {
+    const order = spaces().map((s) => s.id);
+    const target = [...ids.filter((id) => order.includes(id)), ...order.filter((id) => !ids.includes(id))];
+    for (let n = 0; n < target.length; n++) {
+      const from = order.indexOf(target[n]);
+      if (from === n) continue;
+      run("space.move", { id: target[n], index: n + 1 });
+      order.splice(n, 0, order.splice(from, 1)[0]);
+    }
+  }
+
   menu(w) {
     // A popup is as tall as its items; height is only the most.
     openOverlay({ mod: "menu", kind: "popup", width: 200, height: 260, props: { tab: "space", target: { id: w.id } } });
@@ -418,6 +456,10 @@ export default class Spaces extends View {
   grouped(t, collapsed) {
     const rows = this.ordered();
     this.order = [];
+    this.railed = false; // rows drawn beside a group rail, which shows the nesting, so worktrees indent less
+    this.shownGroups = null; // group names as drawn, when grouped
+    // Every space as the list shows it (sorted, grouped), for drop lines and for saving a sorted view as the manual order.
+    const setView = (ids) => { this.viewIds = ids; this.viewAt = new Map(ids.map((id, n) => [id, n])); };
     const draw = (r) => { this.order.push(r.w.id); return collapsed ? this.compact(r, t) : this.row(r, t); };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -433,15 +475,47 @@ export default class Spaces extends View {
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       if (this.groups.groups.length && !collapsed) {
-        const { items, activeAt } = groupedRows(rows, this.groupOf, this.groups, draw, t);
+        this.railed = true;
+        // A worktree space stays under its main checkout, so it's in that one's group.
+        let main = null;
+        for (const r of rows) {
+          if (!r.tree) main = r.w.id;
+          else if (main) this.groupOf.set(r.w.id, this.groupOf.get(main));
+        }
+        const drag = {
+          dragging: this.pressed,
+          over: this.overGroup,
+          move: (name, cx) => { this.overGroup = name; this.over = null; cx.notify(); },
+          drop: (name, cx) => { pinGroup(this.pressed, name); this.pressed = null; this.over = null; this.overGroup = null; cx.notify(); },
+        };
+        const hover = {
+          name: this.hoverGroup,
+          set: (to, name, cx) => {
+            if (to === null && this.hoverGroup !== name) return;
+            this.hoverGroup = to;
+            cx.notify();
+          },
+        };
+        const gdrag = {
+          dragging: this.pressedGroup,
+          over: this.overHeading,
+          start: (name) => { this.pressedGroup = name; this.overHeading = name; },
+          move: (name, cx) => { this.overHeading = name; cx.notify(); },
+          drop: (cx) => this.dropGroup(cx),
+        };
+        this.shownGroups = groupOrder(rows, this.groupOf, this.groups);
+        setView(viewOrder(rows, this.groupOf, this.groups));
+        const { items, activeAt } = groupedRows(rows, this.groupOf, this.groups, draw, t, drag, hover, gdrag);
         this.activeAt = activeAt;
         return items;
       }
       const sorted = sortRows(rows, this.groups);
+      setView(sorted.map((r) => r.w.id));
       this.activeAt = sorted.findIndex(r => r.w.active);
       return sorted.map(draw);
     }
     const machineNames = [null, ...remote];
+    setView(machineNames.flatMap((m) => sortRows(rows.filter((r) => (r.w.machine ?? null) === m), this.groups).map((r) => r.w.id)));
     return machineNames.flatMap((m) => {
       const mine = sortRows(rows.filter((r) => (r.w.machine ?? null) === m), this.groups);
       const repair = this.reconnecting[m];
@@ -541,7 +615,9 @@ export default class Spaces extends View {
     const below = !tree && (Boolean(note) || Boolean(g));
     const on = w.active;
     const { stale, name } = staleName(w.name, this.groups);
-    const fromIndex = this.pressedAt;
+    // Drop lines go by where rows are shown, which a sort makes differ from the spaces' own order.
+    const fromIndex = this.viewAt?.get(this.pressed) ?? this.pressedAt;
+    const here = this.viewAt?.get(w.id) ?? i;
     const fill = fillOf(this.colors[w.id], t);
     return v_flex()
       .relative()
@@ -557,18 +633,25 @@ export default class Spaces extends View {
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(fromIndex < i, line => line.bottom(0))
-          .when(fromIndex > i, line => line.top(0)),
+          .when(fromIndex < here, line => line.bottom(0))
+          .when(fromIndex > here, line => line.top(0)),
       ))
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
       })
       .on_mouse_move((_e, cx) => {
+        // Dragging a group over a space aims at that space's group.
+        const group = this.groupOf.get(w.id);
+        if (this.pressedGroup !== null && group && this.overHeading !== group) {
+          this.overHeading = group;
+          cx.notify();
+        }
         const source = spaces().find(s => s.id === this.pressed);
         const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
-        if (this.pressed !== null && this.over !== over) {
+        if (this.pressed !== null && (this.over !== over || this.overGroup !== null)) {
           this.over = over;
+          this.overGroup = null;
           cx.notify();
         }
       })
@@ -577,9 +660,23 @@ export default class Spaces extends View {
         const over = this.over;
         this.pressed = null;
         this.over = null;
+        this.overGroup = null;
         if (from !== null && over === w.id && from !== w.id) {
-          const index = spaces().findIndex(s => s.id === w.id);
-          if (index !== -1) run("space.move", { id: from, index: index + 1 });
+          if (sortId(this.groups) === "manual") {
+            const index = spaces().findIndex(s => s.id === w.id);
+            if (index !== -1) run("space.move", { id: from, index: index + 1 });
+          } else {
+            // Sorted: what's shown, with this move, becomes the manual order, and the list goes to Manual.
+            const ids = this.viewIds.filter((id) => id !== from);
+            const at = ids.indexOf(w.id);
+            ids.splice(this.viewAt.get(from) < this.viewAt.get(w.id) ? at + 1 : at, 0, from);
+            this.keepShownGroups();
+            this.applyOrder(ids);
+            setShared("spaces.sort", "manual");
+          }
+          // Dropped among another group's spaces: it joins that group.
+          const into = this.groupOf.get(w.id);
+          if (this.groups.groups.length && into && into !== this.groupOf.get(from)) pinGroup(from, into);
         } else if (from === w.id) run("space.select", { id: w.id });
         cx.notify();
       })
@@ -588,7 +685,7 @@ export default class Spaces extends View {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(this.railed ? 5 : 22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
           .when(!tree, el => el.child(avatar(w, this.icons.get(w.id), spaceAvatar(name), fill, t, this.groups)))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(t.foreground).child(name))
           .child(g && !below ? this.gitTail(g, tree, name, t) : div().flex_1())
@@ -636,11 +733,14 @@ export default class Spaces extends View {
   render() {
     const t = theme();
     if (props()?.sortMenu) return sortMenu(t);
+    if (props()?.colorMenu) return colorMenu(t);
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces();
     const ids = new Set(sp.map(p => p.id));
-    const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
+    noteSpaces(ids);
+    // Only spaces closed while this runs lose their color; at startup the list can be partial.
+    const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => !gone(id, ids)));
     let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
     for (const p of sp) {
       if (kept[p.id] || p.name === "~") continue;
@@ -675,13 +775,17 @@ export default class Spaces extends View {
       .child(h_flex().h(31).pl(16).pr(10).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .when(collapsed, el => el.pl(0).pr(0).justify_center())
         .when(!collapsed, el => el.child(div().flex_1().child("Spaces"))
-          .child(sortButton(t, this.groups)))
+          .child(sortButton(t, this.groups))
+          .child(div().id("group-new").size(26).flex_none().flex().items_center().justify_center().rounded(6)
+            .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New group")
+            .on_click(() => openOverlay({ mod: "space-icon", kind: "popup", width: 280, height: 120, props: { newGroup: true } }))
+            .child(svg("mods/workspace-chrome/folder-plus.svg").size(14))))
         .child(div().id("space-new").size(26).flex_none().flex().items_center().justify_center().rounded(6).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => run("space.new")).child(svg("mods/workspace-chrome/plus.svg").size(14))))
       .child(v_flex().flex_1().min_h(0).px(collapsed ? 0 : 8).pb(14).overflow_y_scrollbar().mode("always").track_scroll(this.scroll)
         // A block above (another mod's) growing, or the window resizing, shrinks this list and can push the active space out.
         .on_size_change((_size, cx) => { if (this.activeAt >= 0) { this.scroll.scroll_to_item(this.activeAt); cx.notify(); } })
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; cx.notify(); })
+        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.overGroup = null; this.dropGroup(cx); })
         .children(list));
   }
 }
